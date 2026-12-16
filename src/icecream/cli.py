@@ -11,7 +11,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import config, data, schema
+from . import config, data, schema, tracking
 
 
 def _cmd_fetch(cfg: config.Config, _: argparse.Namespace) -> int:
@@ -21,7 +21,14 @@ def _cmd_fetch(cfg: config.Config, _: argparse.Namespace) -> int:
 
 
 def _cmd_validate(cfg: config.Config, _: argparse.Namespace) -> int:
-    df = data.load(cfg)
+    with tracking.track("validate", cfg) as run:
+        df = data.load(cfg)
+        run.data_sha256 = cfg.data.sha256  # load() has just verified the file matches
+        run.log(
+            rows=len(df),
+            households=int(df["household_id"].nunique()),
+            warnings=schema.warnings(df),
+        )
     print(
         f"contract passed: {len(df):,} purchases, {df['household_id'].nunique():,} households, "
         f"{df.shape[1]} columns"

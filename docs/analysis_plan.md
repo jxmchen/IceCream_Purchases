@@ -110,7 +110,7 @@ For the flavor claim, "survives" means at least one flavor is a discovery; the R
 
 **History without leakage.** There are no dates, so "history" can't mean "before". Instead, within every household (training and test alike), **trips** (groups of identical rows, see Data) are split at random into a history half and a target half:
 
-- a household with `t` trips puts `floor(t / 2)` of them in history and the rest in target, so a single-trip household (43.5% of households) always has its trip in target and an empty history;
+- a household with `t` trips puts `floor(t / 2)` of them in history and the rest in target, so a single-trip household always has its trip in target and an empty history;
 - the split is drawn once per repeat, seeded by the repeat, before the folds;
 - history features come only from the history half; models are trained on the training households' target rows and scored on the test households' target rows;
 - both feature sets (and all models) are scored on exactly the same target rows.
@@ -177,4 +177,11 @@ The README reports a table: headline number, each check, and whether the conclus
 
 ## Deviations
 
-*None yet.*
+Changes made after this plan was first committed, all before any result was computed:
+
+1. **Clarifications from code review (step 2).**
+   - Single-trip households are 45.0% of households (2,874 of 6,385); an earlier draft quoted 43.5%, which is the share with a single *row*. Because the split is by trips, history halves hold about 40% of rows, not 50%.
+   - `hist_n` counts history *items* (rows), and the prior `p` is the coupon rate over the *items* in the training households' history halves, recomputed for every fold (`features.history_prior`).
+   - Missing cable TV enters the classifier as an explicit "missing" category.
+   - Shuffled `GroupKFold` gives folds with equal numbers of households; row counts per fold vary by about ±5%, which suits the Nadeau–Bengio ratio counted in households.
+   - Code labels for the income bands use plain hyphens ("$70k-$100k"); the bands themselves are unchanged.

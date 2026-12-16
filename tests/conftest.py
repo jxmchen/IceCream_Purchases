@@ -52,6 +52,12 @@ def synthetic_csv(n_households: int = 60, seed: int = 0) -> bytes:
     return out.encode()
 
 
+@pytest.fixture(autouse=True)
+def _runs_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Run records from tests never land in the project's data/runs."""
+    monkeypatch.setattr(config, "RUNS_DIR", tmp_path_factory.mktemp("runs"))
+
+
 @pytest.fixture
 def body() -> bytes:
     return synthetic_csv()
