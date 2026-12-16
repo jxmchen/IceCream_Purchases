@@ -187,10 +187,16 @@ Check 3 removes rows based on coupon ÷ price, so part of its change is selectio
 
 ## Reproduce
 
-You need [uv](https://docs.astral.sh/uv/). Everything runs on a laptop in a few minutes.
+You need [uv](https://docs.astral.sh/uv/). The whole pipeline runs on a laptop in about a minute.
 
 ```bash
 uv sync                    # Python 3.13 and the exact package versions
+uv run icecream all        # every stage below, in order
+```
+
+Or stage by stage:
+
+```bash
 uv run icecream fetch      # download the data once (checksum-pinned)
 uv run icecream validate   # check it against the data contract
 uv run icecream describe   # Q1
@@ -201,7 +207,10 @@ uv run icecream design     # Q5
 uv run icecream robust     # robustness checks
 uv run icecream report     # charts, docs/results.md, docs/model_card.md
 uv run pytest              # tests (offline, synthetic data)
+uv run python scripts/run_notebook.py   # re-execute the notebook in place
 ```
+
+`--repeats 2` before any stage (`uv run icecream --repeats 2 all`) runs a quick version; its report goes to `data/report/`, so only the default settings write the committed `docs/`. CI runs the checks and tests on every push, then the whole pipeline and the notebook on the real data with 2 repeats.
 
 Settings live in [`configs/default.toml`](configs/default.toml). Each stage writes a JSON run record to `data/runs/` (config, data hash, package versions, git commit) and its tables to `data/results/`. A stage refuses results computed from different code or settings.
 
@@ -215,7 +224,9 @@ src/icecream/      config, data (fetch + contract), schema, features, splits,
 configs/           default settings
 docs/              analysis plan, generated results and model card, figures
 notebooks/         the executed report notebook
-original-2020/     the 2020 R scripts and report, unchanged
+scripts/           run_notebook.py
+.github/workflows/ ci.yml: checks, tests, and an end-to-end run on the real data
+original-2020/     the 2020 R scripts and report, unchanged apart from a note at the top
 tests/             pytest suite
 ```
 

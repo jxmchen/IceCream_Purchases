@@ -299,6 +299,18 @@ def _cmd_report(cfg: config.Config, _: argparse.Namespace) -> int:
     return 0
 
 
+PIPELINE = ("fetch", "validate", "describe", "infer", "train", "within", "design", "robust")
+
+
+def _cmd_all(cfg: config.Config, args: argparse.Namespace) -> int:
+    for name in [*PIPELINE, "report"]:
+        print(f"== {name}")
+        handler, _ = STAGES[name]
+        if (code := handler(cfg, args)) != 0:
+            return code
+    return 0
+
+
 STAGES = {
     "fetch": (_cmd_fetch, "download the data once and verify its checksum"),
     "validate": (_cmd_validate, "load the data and check it against the data contract"),
@@ -310,6 +322,7 @@ STAGES = {
     "design": (_cmd_design, "Q5: sample sizes for a randomized coupon test, checked by simulation"),
     "robust": (_cmd_robust, "re-run the headline results under each robustness check"),
     "report": (_cmd_report, "charts, docs/results.md and docs/model_card.md from saved results"),
+    "all": (_cmd_all, "every stage in order, from fetch to report"),
 }
 
 
