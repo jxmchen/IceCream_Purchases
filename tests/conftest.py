@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -53,9 +54,16 @@ def synthetic_csv(n_households: int = 60, seed: int = 0) -> bytes:
 
 
 @pytest.fixture(autouse=True)
-def _runs_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Run records from tests never land in the project's data/runs."""
+def _outputs_in_tmp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Run records and saved results from tests never land in the project's data/."""
     monkeypatch.setattr(config, "RUNS_DIR", tmp_path_factory.mktemp("runs"))
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path_factory.mktemp("data"))
+
+
+REAL_DATA = config.RAW_DIR / config.load().data.file
+needs_real_data = pytest.mark.skipif(not REAL_DATA.exists(), reason="real data not downloaded")
 
 
 @pytest.fixture
@@ -68,3 +76,29 @@ def cfg(body: bytes) -> config.Config:
     """The real config, pointed at the synthetic file's checksum."""
     real = config.load()
     return replace(real, data=replace(real.data, sha256=data.sha256_of(body)))
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A small synthetic project: data in tmp, a config with light settings.
+
+    Returns the config path; pass it to the CLI with --config.
+    """
+    body = synthetic_csv(n_households=250, seed=1)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    monkeypatch.setattr(config, "RAW_DIR", raw)
+    text = config.CONFIG_FILE.read_text()
+    text = text.replace(config.load().data.sha256, data.sha256_of(body))
+    for old, new in [
+        ("bootstrap = 2000", "bootstrap = 100"),
+        ("mechanical_sims = 1000", "mechanical_sims = 100"),
+        ("repeats = 5", "repeats = 1"),
+        ("power_sims = 2000", "power_sims = 100"),
+    ]:
+        assert old in text
+        text = text.replace(old, new)
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    (raw / config.load(path).data.file).write_bytes(body)
+    return path

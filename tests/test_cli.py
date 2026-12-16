@@ -22,3 +22,15 @@ def test_validate_without_data_fails_cleanly(
     monkeypatch.setattr(data, "load", lambda cfg: original(cfg, tmp_path))
     assert cli.main(["validate"]) == 1
     assert "icecream fetch" in capsys.readouterr().err
+
+
+def test_describe_then_infer_end_to_end(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--config", str(project)]
+    assert cli.main([*args, "infer"]) == 1  # needs describe first
+    assert "icecream describe" in capsys.readouterr().err
+    assert cli.main([*args, "describe"]) == 0
+    assert "Purchases with a coupon" in capsys.readouterr().out
+    assert cli.main([*args, "infer"]) == 0
+    out = capsys.readouterr().out
+    assert "2020 model re-run" in out
+    assert "Higher income pays more" in out

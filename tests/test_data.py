@@ -11,6 +11,8 @@ import pytest
 
 from icecream import config, data, schema
 
+from .conftest import needs_real_data
+
 
 def _edit(body: bytes, **changes: object) -> bytes:
     """The synthetic file with one row's values changed."""
@@ -150,9 +152,7 @@ def test_load_without_fetch_says_what_to_do(tmp_path: Path, cfg: config.Config) 
         data.load(cfg, tmp_path)
 
 
-@pytest.mark.skipif(
-    not (config.RAW_DIR / config.load().data.file).exists(), reason="real data not downloaded"
-)
+@needs_real_data
 def test_real_data_matches_the_known_shape() -> None:
     df = data.load(config.load())
     assert df.shape == (21_974, 17)

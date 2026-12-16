@@ -48,7 +48,7 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "scipy.*", "joblib.*", "statsmodels.*", "skops.*", "pandera.*"]
+module = ["sklearn.*", "scipy.*", "joblib.*", "statsmodels.*", "skops.*", "pandera.*", "patsy.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

@@ -21,8 +21,8 @@ from pathlib import Path
 import pandas as pd
 import pandera.errors
 
-from . import schema
-from .config import RAW_DIR, USER_AGENT, Config
+from . import config, schema
+from .config import USER_AGENT, Config
 
 
 class DataIntegrityError(RuntimeError):
@@ -56,13 +56,14 @@ def _download(url: str) -> bytes:
 
 def fetch(
     cfg: Config,
-    raw_dir: Path = RAW_DIR,
+    raw_dir: Path | None = None,
     *,
     download: Callable[[str], bytes] = _download,
     retries: int = 3,
     backoff_s: float = 2.0,
 ) -> Path:
     """Returns the cached data file, downloading it first if needed."""
+    raw_dir = raw_dir or config.RAW_DIR
     dest = raw_dir / cfg.data.file
     if dest.exists():
         if sha256_of(dest.read_bytes()) != cfg.data.sha256:
@@ -174,8 +175,9 @@ def _read(body: bytes) -> pd.DataFrame:
     return df
 
 
-def load(cfg: Config, raw_dir: Path = RAW_DIR) -> pd.DataFrame:
+def load(cfg: Config, raw_dir: Path | None = None) -> pd.DataFrame:
     """The 21,974 purchases, checksum-verified and contract-checked."""
+    raw_dir = raw_dir or config.RAW_DIR
     path = raw_dir / cfg.data.file
     if not path.exists():
         raise FileNotFoundError(f"{path} not found: run `uv run icecream fetch` first")
