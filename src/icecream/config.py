@@ -143,6 +143,8 @@ def _check_ranges(cfg: Config) -> None:
         for bad, msg in [
             (a.folds < 2, "folds must be at least 2"),
             (a.repeats < 1, "repeats must be at least 1"),
+            # seed streams 900+ belong to the experiment design (experiment.py)
+            (a.repeats >= 900, "repeats must be below 900"),
             (not 0 < a.fdr_q < 1, "fdr_q must be between 0 and 1"),
             (a.bootstrap < 100, "bootstrap must be at least 100"),
             (not 0 < a.near_free_share <= 1, "near_free_share must be in (0, 1]"),

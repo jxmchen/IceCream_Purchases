@@ -111,7 +111,9 @@ class Q2:
     contrasts: pd.DataFrame  # coupon purchase vs none, at typical coupon sizes
 
 
-def fit_models(df: pd.DataFrame, cfg: Config, mechanical_verdict: str) -> Q2:
+def fit_models(
+    df: pd.DataFrame, cfg: Config, mechanical_verdict: str, contrast_at: float | None = None
+) -> Q2:
     q = cfg.analysis.fdr_q
     a_frame = model_frame(df, drop_zero_price=False)
     fit_a = smf.ols(MODEL_A, a_frame).fit()
@@ -126,7 +128,7 @@ def fit_models(df: pd.DataFrame, cfg: Config, mechanical_verdict: str) -> Q2:
     fit_b_iid = smf.ols(MODEL_B, b_frame).fit()
     _, iid_discovery = benjamini_hochberg(fit_b_iid.pvalues.drop("Intercept"), q)
 
-    contrasts = coupon_contrasts(fit_b, b_frame)
+    contrasts = coupon_contrasts(fit_b, b_frame, contrast_at)
     claims = judge_claims(table_a, table_b, fit_lin, cfg, mechanical_verdict, contrasts)
     cv_r2 = grouped_cv_r2(b_frame, cfg)
     diagnostics = pd.DataFrame(
@@ -153,7 +155,9 @@ def fit_models(df: pd.DataFrame, cfg: Config, mechanical_verdict: str) -> Q2:
     return Q2(table_a, table_b, claims, diagnostics, facts, contrasts)
 
 
-def coupon_contrasts(fit: object, frame: pd.DataFrame) -> pd.DataFrame:
+def coupon_contrasts(
+    fit: object, frame: pd.DataFrame, at_mean: float | None = None
+) -> pd.DataFrame:
     """A coupon purchase vs a purchase without one, in cents per pint.
 
     coupon_per_pint is 0 whenever no coupon is used, so the usecoup
@@ -161,11 +165,13 @@ def coupon_contrasts(fit: object, frame: pd.DataFrame) -> pd.DataFrame:
     The meaningful comparison adds the coupon-value slope at a real coupon
     size: usecoup + b * c, for c the mean and the median coupon per pint
     among coupon purchases (household-clustered, normal-based intervals).
+    at_mean fixes the "mean" c, so robustness checks compare like for like.
     """
     users = frame.loc[frame["usecoup"], "coupon_per_pint"]
     names = list(fit.params.index)  # type: ignore[attr-defined]
     rows = []
-    for at, c in [("mean", float(users.mean())), ("median", float(users.median()))]:
+    mean = float(users.mean()) if at_mean is None else at_mean
+    for at, c in [("mean", mean), ("median", float(users.median()))]:
         weights = np.zeros(len(names))
         weights[names.index("usecoup[T.True]")] = 1.0
         weights[names.index("coupon_per_pint")] = c
@@ -314,11 +320,16 @@ def _contrast_detail(contrasts: pd.DataFrame) -> str:
     )
 
 
-def mixed_model_coupon_terms(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, object]]:
+def mixed_model_coupon_terms(
+    df: pd.DataFrame, at_mean: float | None = None
+) -> tuple[pd.DataFrame, dict[str, object]]:
     """Robustness: Model B's coupon terms with a household random intercept.
 
     Returns the terms (cents per pint) and fit facts: whether the optimizer
-    converged, and any warnings it raised.
+    converged, the warnings it raised, the variance components, and the
+    coupon-purchase contrast at the mean coupon (at_mean, if given). A random
+    intercept mixes within- and between-household variation, so this is a
+    different estimand from Model B, not only different standard errors.
     """
     frame = model_frame(df, drop_zero_price=True)
     with warnings.catch_warnings(record=True) as caught:
@@ -327,6 +338,25 @@ def mixed_model_coupon_terms(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
     messages = sorted({f"{w.category.__name__}: {w.message}" for w in caught})
     terms = ["usecoup[T.True]", "coupon_per_pint"]
     ci = fit.conf_int().loc[terms] * 100
+    users = frame.loc[frame["usecoup"], "coupon_per_pint"]
+    c = float(users.mean()) if at_mean is None else at_mean
+    # usecoup + c * coupon_per_pint, its variance from the coefficient covariance
+    # (MixedLM's t_test can't handle the variance-component parameter)
+    cov = fit.cov_params().loc[terms, terms].to_numpy()
+    weights = np.array([1.0, c])
+    estimate = float(weights @ fit.params[terms].to_numpy())
+    se = float(np.sqrt(weights @ cov @ weights))
+    clow, chigh = (estimate - 1.959964 * se) * 100, (estimate + 1.959964 * se) * 100
+    facts_out: dict[str, object] = {
+        "converged": bool(fit.converged),
+        "warnings": messages,
+        "household_variance": float(np.asarray(fit.cov_re).ravel()[0]),
+        "residual_variance": float(fit.scale),
+        "contrast_at_mean": estimate * 100,
+        "contrast_at_mean_low": float(clow),
+        "contrast_at_mean_high": float(chigh),
+        "contrast_coupon_per_pint": c,
+    }
     return pd.DataFrame(
         {
             "term": terms,
@@ -335,4 +365,4 @@ def mixed_model_coupon_terms(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
             "high": ci[1].to_numpy(),
             "p": fit.pvalues[terms].to_numpy(),
         }
-    ), {"converged": bool(fit.converged), "warnings": messages}
+    ), facts_out

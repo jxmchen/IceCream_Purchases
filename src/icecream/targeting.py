@@ -189,8 +189,12 @@ def _prepare_repeat(df: pd.DataFrame, cfg: Config, r: int) -> tuple[pd.Series, p
     return is_history, target
 
 
-def cross_validate(df: pd.DataFrame, cfg: Config) -> CVResult:
+def cross_validate(df: pd.DataFrame, cfg: Config, only: list[str] | None = None) -> CVResult:
+    """All models (or just those named in `only`, for robustness re-runs)."""
     a, t = cfg.analysis, cfg.targeting
+    if only is not None and (unknown := set(only) - {m[0] for m in MODELS}):
+        raise ValueError(f"unknown models: {sorted(unknown)}")
+    models = [m for m in MODELS if only is None or m[0] in only]
     fold_rows: list[dict[str, Any]] = []
     preds: list[pd.DataFrame] = []
     for r in range(a.repeats):
@@ -205,7 +209,7 @@ def cross_validate(df: pd.DataFrame, cfg: Config) -> CVResult:
             ]
             X = feature_frame(target, hist).reset_index(drop=True)
             y_train, y_test = y_all[f.train], y_all[f.test]
-            for name, feature_set, kind in MODELS:
+            for name, feature_set, kind in models:
                 cols = FEATURE_SETS[feature_set]
                 model = build(kind, feature_set, cfg)
                 model.fit(X.iloc[f.train][cols], y_train)
@@ -242,6 +246,10 @@ def cross_validate(df: pd.DataFrame, cfg: Config) -> CVResult:
                 )
     folds = pd.DataFrame(fold_rows)
     summary = summarize(folds, cfg)
+    if only is not None:
+        name = summary["model"].iloc[0]
+        low = float(summary["auc_low"].iloc[0])
+        return CVResult(folds, pd.concat(preds, ignore_index=True), summary, name, low > 0.5)
     preferred = choose(summary, t.same_model_margin)
     low = dict(zip(summary["model"], summary["auc_low"], strict=True))[preferred]
     return CVResult(
@@ -278,6 +286,8 @@ def summarize(folds: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     ]
     for name, *_ in MODELS:
         m = folds[folds["model"] == name]
+        if m.empty:
+            continue
         row: dict[str, Any] = {"model": name}
         for metric in metrics:
             row[metric] = float(m[metric].mean(skipna=True))

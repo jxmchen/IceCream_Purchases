@@ -54,3 +54,14 @@ def test_train_then_score(
     expected = pd.read_csv(sample).groupby("household_id").size()
     assert (got.set_index("household_id")["purchases"] == expected).all()
     assert got["coupon_propensity"].between(0, 1).all()
+
+
+def test_within_design_robust(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--config", str(project)]
+    assert cli.main([*args, "robust"]) == 1  # needs train first
+    assert "icecream train" in capsys.readouterr().err
+    for stage in ["describe", "infer", "train", "within", "design", "robust"]:
+        assert cli.main([*args, stage]) == 0, stage
+    out = capsys.readouterr().out
+    assert "households per arm" in out
+    assert "conclusions that change" in out

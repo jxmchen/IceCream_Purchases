@@ -76,3 +76,8 @@ def test_integers_are_accepted_for_floats(tmp_path: Path) -> None:
     path = tmp_path / "c.toml"
     path.write_text(config.CONFIG_FILE.read_text().replace("logistic_c = 1.0", "logistic_c = 1"))
     assert config.load(path).targeting.logistic_c == 1.0
+
+
+def test_repeats_stay_clear_of_the_experiment_seed_stream() -> None:
+    with pytest.raises(config.ConfigError, match="below 900"):
+        config.load().with_overrides(repeats=900)

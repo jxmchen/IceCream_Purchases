@@ -234,3 +234,10 @@ def test_boosting_models_round_trip_too(df: pd.DataFrame, cfg: config.Config) ->
     model = targeting.fit_final(df, cfg, "boosting, + history")
     registry.save(model, {"shipped": True})
     pd.testing.assert_frame_equal(registry.load().score_households(df), model.score_households(df))
+
+
+def test_cross_validate_only_named_models(df: pd.DataFrame, cfg: config.Config) -> None:
+    one = targeting.cross_validate(df, cfg, only=["logistic, + history"])
+    assert list(one.summary["model"]) == ["logistic, + history"]
+    with pytest.raises(ValueError, match="unknown models"):
+        targeting.cross_validate(df, cfg, only=["neural net"])

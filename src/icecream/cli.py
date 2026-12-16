@@ -17,13 +17,16 @@ from . import (
     config,
     coupons,
     data,
+    experiment,
     features,
     inference,
     registry,
+    robustness,
     schema,
     store,
     targeting,
     tracking,
+    within,
 )
 
 
@@ -217,6 +220,54 @@ def _cmd_score(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_within(cfg: config.Config, _: argparse.Namespace) -> int:
+    with tracking.track("within", cfg) as run:
+        df = _prepared(cfg, run)
+        table, facts = within.compare(df)
+        run.output(store.save("within", cfg, {"compare": table}, facts))
+        run.log(**facts)
+    print(f"{facts['households']:,} households with both kinds of purchase:")
+    for r in table.itertuples():
+        print(f"  {r.label:<34} {r.estimate:+.2f} {r.unit} [{r.low:+.2f}, {r.high:+.2f}]")
+    return 0
+
+
+def _cmd_design(cfg: config.Config, _: argparse.Namespace) -> int:
+    with tracking.track("design", cfg) as run:
+        df = _prepared(cfg, run)
+        d = experiment.design(df, cfg)
+        tables = {"sizes": d.sizes, "power_curve": d.power_curve, "strata": d.strata}
+        run.output(store.save("design", cfg, tables, d.facts))
+        run.log(**d.facts)
+    for r in d.sizes.itertuples():
+        print(
+            f"  detect ${r.effect:.2f} per household ({r.effect_share_of_mean:.0%} of mean): "
+            f"{r.n_per_arm_final:,} households per arm (simulated power {r.power_final:.2f})"
+        )
+    return 0
+
+
+def _cmd_robust(cfg: config.Config, _: argparse.Namespace) -> int:
+    preferred = store.load("train", cfg).facts["preferred"]
+    with tracking.track("robust", cfg) as run:
+        df = _prepared(cfg, run)
+        table, mixed = robustness.run(df, cfg, str(preferred))
+        changed = table[table["same_conclusion"].eq(False)]
+        facts = {
+            "preferred": preferred,
+            "changed": [
+                f"{c}: {m}" for c, m in zip(changed["check"], changed["metric"], strict=True)
+            ],
+        }
+        table = table.assign(value=table["value"].astype(str), main=table["main"].astype(str))
+        run.output(store.save("robust", cfg, {"checks": table, "mixed_model": mixed}, facts))
+        run.log(**facts)
+    print("conclusions that change under a check:")
+    for line in facts["changed"] or ["  none"]:
+        print(f"  {line}")
+    return 0
+
+
 STAGES = {
     "fetch": (_cmd_fetch, "download the data once and verify its checksum"),
     "validate": (_cmd_validate, "load the data and check it against the data contract"),
@@ -224,6 +275,9 @@ STAGES = {
     "infer": (_cmd_infer, "Q2: the 2020 model reproduced, corrected, and its claims judged"),
     "train": (_cmd_train, "Q3: coupon-use models, validated by household; ship the preferred"),
     "score": (_cmd_score, "score households in a purchases CSV with the shipped model"),
+    "within": (_cmd_within, "Q4: coupon vs non-coupon purchases within the same household"),
+    "design": (_cmd_design, "Q5: sample sizes for a randomized coupon test, checked by simulation"),
+    "robust": (_cmd_robust, "re-run the headline results under each robustness check"),
 }
 
 
