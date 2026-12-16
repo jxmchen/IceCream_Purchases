@@ -138,50 +138,52 @@ def _flag(nullable: bool = False) -> pa.Column:
     return pa.Column("boolean", nullable=nullable)
 
 
-PURCHASES = pa.DataFrameSchema(
-    {
-        "priceper1": pa.Column(float, pa.Check.in_range(0, 20)),
-        "flavor_descr": pa.Column("string", pa.Check.isin(FLAVORS)),
-        "size1_descr": pa.Column("string", pa.Check.isin(SIZES)),
-        "household_id": pa.Column(int, pa.Check.gt(0)),
-        "household_income": pa.Column(int, pa.Check.isin(INCOME_BRACKETS)),
-        "household_size": pa.Column(int, pa.Check.in_range(1, 20)),
-        "usecoup": _flag(),
-        "couponper1": pa.Column(float, pa.Check.ge(0)),
-        "region": pa.Column("string", pa.Check.isin(REGIONS)),
-        "married": _flag(),
-        "race": pa.Column("string", pa.Check.isin(RACES)),
-        "hispanic_origin": _flag(),
-        "microwave": _flag(),
-        "dishwasher": _flag(),
-        "sfh": _flag(),
-        "internet": _flag(),
-        "tvcable": _flag(nullable=True),
-    },
-    checks=[
-        pa.Check(
-            lambda df: df["usecoup"] == (df["couponper1"] > 0),
-            error="usecoup must be true exactly when a coupon value is recorded",
-        ),
-        pa.Check(
-            lambda df: df["couponper1"] <= df["priceper1"],
-            error="a coupon can't be worth more than the price",
-        ),
-        pa.Check(
-            lambda df: (df["flavor_descr"] == BASE_FLAVOR).any(),
-            error=f"the base flavor {BASE_FLAVOR} must be present",
-        ),
-        pa.Check(
-            lambda df: (
-                df.groupby("household_id")[HOUSEHOLD_COLUMNS].nunique(dropna=False).max() <= 1
-            ).all(),
-            error="household attributes must be the same on every row of a household",
-        ),
-    ],
-    strict=True,
-    ordered=True,
-    coerce=False,
+_ROW_CHECKS = [
+    pa.Check(
+        lambda df: df["usecoup"] == (df["couponper1"] > 0),
+        error="usecoup must be true exactly when a coupon value is recorded",
+    ),
+    pa.Check(
+        lambda df: df["couponper1"] <= df["priceper1"],
+        error="a coupon can't be worth more than the price",
+    ),
+    pa.Check(
+        lambda df: (
+            df.groupby("household_id")[HOUSEHOLD_COLUMNS].nunique(dropna=False).max() <= 1
+        ).all(),
+        error="household attributes must be the same on every row of a household",
+    ),
+]
+_BASE_FLAVOR_CHECK = pa.Check(
+    lambda df: (df["flavor_descr"] == BASE_FLAVOR).any(),
+    error=f"the base flavor {BASE_FLAVOR} must be present",
 )
+_COLUMNS = {
+    "priceper1": pa.Column(float, pa.Check.in_range(0, 20)),
+    "flavor_descr": pa.Column("string", pa.Check.isin(FLAVORS)),
+    "size1_descr": pa.Column("string", pa.Check.isin(SIZES)),
+    "household_id": pa.Column(int, pa.Check.gt(0)),
+    "household_income": pa.Column(int, pa.Check.isin(INCOME_BRACKETS)),
+    "household_size": pa.Column(int, pa.Check.in_range(1, 20)),
+    "usecoup": _flag(),
+    "couponper1": pa.Column(float, pa.Check.ge(0)),
+    "region": pa.Column("string", pa.Check.isin(REGIONS)),
+    "married": _flag(),
+    "race": pa.Column("string", pa.Check.isin(RACES)),
+    "hispanic_origin": _flag(),
+    "microwave": _flag(),
+    "dishwasher": _flag(),
+    "sfh": _flag(),
+    "internet": _flag(),
+    "tvcable": _flag(nullable=True),
+}
+
+# the analysis data: everything above, plus the base flavor the regressions compare against
+PURCHASES = pa.DataFrameSchema(
+    _COLUMNS, checks=[*_ROW_CHECKS, _BASE_FLAVOR_CHECK], strict=True, ordered=True, coerce=False
+)
+# purchases sent for scoring: the same rules, but any subset of flavors is fine
+SCORING = pa.DataFrameSchema(_COLUMNS, checks=_ROW_CHECKS, strict=True, ordered=True, coerce=False)
 
 
 def warnings(df: pd.DataFrame) -> list[str]:

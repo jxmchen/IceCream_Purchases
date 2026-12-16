@@ -13,7 +13,18 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import config, coupons, data, features, inference, schema, store, tracking
+from . import (
+    config,
+    coupons,
+    data,
+    features,
+    inference,
+    registry,
+    schema,
+    store,
+    targeting,
+    tracking,
+)
 
 
 def _cmd_fetch(cfg: config.Config, _: argparse.Namespace) -> int:
@@ -105,11 +116,114 @@ def _cmd_infer(cfg: config.Config, _: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_train(cfg: config.Config, _: argparse.Namespace) -> int:
+    with tracking.track("train", cfg) as run:
+        df = _prepared(cfg, run)
+        cv = targeting.cross_validate(df, cfg)
+        summary = cv.summary.set_index("model")
+        best: dict[str, float] = {
+            str(k): float(v) for k, v in summary.loc[cv.preferred].to_dict().items()
+        }
+        diffs = pd.concat(
+            [
+                targeting.differences(cv.folds, cfg, "base rate"),
+                targeting.differences(cv.folds, cfg, "logistic, demographics"),
+            ],
+            ignore_index=True,
+        )
+        calibration = pd.concat(
+            [targeting.calibration(cv.predictions, name) for name, *_ in targeting.MODELS[1:]],
+            ignore_index=True,
+        )
+        importance = targeting.importance(df, cfg, cv.preferred)
+        facts = {
+            "preferred": cv.preferred,
+            "shipped": cv.ship,
+            "target_rows_per_repeat": int(len(cv.predictions) / len(targeting.MODELS))
+            // cfg.analysis.repeats,
+            "coupon_rate_target": float(cv.predictions["y"].mean()),
+        }
+        card = {
+            "model": registry.NAME,
+            "preferred": cv.preferred,
+            "shipped": cv.ship,
+            "reason": (
+                f"AUC interval lower end {best['auc_low']:.3f} is above "
+                f"{cfg.targeting.ship_auc_floor}"
+                if cv.ship
+                else f"AUC interval lower end {best['auc_low']:.3f} is not above "
+                f"{cfg.targeting.ship_auc_floor}"
+            ),
+            "metrics": best,
+            "validation": (
+                f"{cfg.analysis.repeats} x {cfg.analysis.folds}-fold cross-validation grouped by "
+                "household, scored on each household's held-out (target) half of its trips"
+            ),
+            "data_sha256": cfg.data.sha256,
+            "config": cfg.as_dict(),
+            "history_sizes": targeting.history_sizes(df, cfg),
+            "limits": [
+                "Scores rest mostly on the household's own past coupon rate; a household with "
+                "no purchase history gets about the demographics model's accuracy.",
+                "There are no dates: validation split each household's trips at random, not "
+                "past against future, so it is optimistic for real forward prediction.",
+                "A trip is a set of identical rows; different flavors bought together with one "
+                "coupon can fall on both sides of the split, which flatters the AUC.",
+                "Scoring treats all given purchases as history, more than the about 40% of "
+                "trips seen in validation, so served scores are more extreme than validated.",
+                "Ben & Jerry's buyers in one household panel only; associations, not effects "
+                "of sending a coupon.",
+            ],
+        }
+        final = targeting.fit_final(df, cfg, cv.preferred) if cv.ship else None
+        run.output(registry.save(final, card))
+        run.output(
+            store.save(
+                "train",
+                cfg,
+                {
+                    "folds": cv.folds,
+                    "summary": cv.summary,
+                    "differences": diffs,
+                    "calibration": calibration,
+                    "importance": importance,
+                    "predictions": cv.predictions[cv.predictions["repeat"] == 0],
+                },
+                facts,
+            )
+        )
+        run.log(**facts, auc=best["auc"], auc_low=best["auc_low"])
+    for r in cv.summary.itertuples():
+        print(
+            f"  {r.model:<24} AUC {r.auc:.3f} [{r.auc_low:.3f}, {r.auc_high:.3f}]"
+            f"  lift@10% {r.lift_10:.2f}"
+        )
+    print(
+        f"preferred: {cv.preferred}; {'shipped' if cv.ship else 'not shipped'} ({card['reason']})"
+    )
+    return 0
+
+
+def _cmd_score(cfg: config.Config, args: argparse.Namespace) -> int:
+    model = registry.load()
+    purchases = features.prepare(
+        data.parse(Path(args.input).read_bytes(), scoring=True),
+        near_free_share=cfg.analysis.near_free_share,
+    )
+    scores = model.score_households(purchases)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    scores.to_csv(args.output, index=False)
+    print(f"scored {len(scores):,} households -> {args.output}")
+    return 0
+
+
 STAGES = {
     "fetch": (_cmd_fetch, "download the data once and verify its checksum"),
     "validate": (_cmd_validate, "load the data and check it against the data contract"),
     "describe": (_cmd_describe, "Q1: what coupons cost, with household-bootstrap intervals"),
     "infer": (_cmd_infer, "Q2: the 2020 model reproduced, corrected, and its claims judged"),
+    "train": (_cmd_train, "Q3: coupon-use models, validated by household; ship the preferred"),
+    "score": (_cmd_score, "score households in a purchases CSV with the shipped model"),
 }
 
 
@@ -122,7 +236,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="stage", required=True)
     for name, (_, help_text) in STAGES.items():
-        sub.add_parser(name, help=help_text)
+        p = sub.add_parser(name, help=help_text)
+        if name == "score":
+            p.add_argument("--input", required=True, help="purchases CSV in the data's format")
+            p.add_argument("--output", required=True, help="where to write household scores")
     return parser
 
 
@@ -138,6 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         data.DataIntegrityError,
         data.DownloadError,
         store.StaleResultsError,
+        registry.UntrustedModelError,
     ) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

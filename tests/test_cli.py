@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
-from icecream import cli, data
+from icecream import cli, config, data
 
 
 def test_help_lists_stages(capsys: pytest.CaptureFixture[str]) -> None:
@@ -34,3 +35,22 @@ def test_describe_then_infer_end_to_end(project: Path, capsys: pytest.CaptureFix
     out = capsys.readouterr().out
     assert "2020 model re-run" in out
     assert "Higher income pays more" in out
+
+
+def test_train_then_score(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--config", str(project)]
+    assert cli.main([*args, "train"]) == 0
+    out = capsys.readouterr().out
+    assert "; shipped" in out  # history makes the synthetic coupon users easy to find
+    sample = tmp_path / "few.csv"
+    lines = (config.RAW_DIR / config.load(project).data.file).read_text().splitlines()
+    rows = [ln for ln in lines[1:] if ",VAN," not in ln][:30]
+    sample.write_text("\n".join([lines[0], *reversed(rows)]) + "\n")
+    scores = tmp_path / "scores.csv"
+    assert cli.main([*args, "score", "--input", str(sample), "--output", str(scores)]) == 0
+    got = pd.read_csv(scores)
+    expected = pd.read_csv(sample).groupby("household_id").size()
+    assert (got.set_index("household_id")["purchases"] == expected).all()
+    assert got["coupon_propensity"].between(0, 1).all()

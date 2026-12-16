@@ -121,18 +121,20 @@ def _record(raw_dir: Path, dest: Path, url: str, *, fetched: bool = True) -> Non
     path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
-def parse(body: bytes) -> pd.DataFrame:
+def parse(body: bytes, *, scoring: bool = False) -> pd.DataFrame:
     """Reads the CSV with explicit types and validates it against the data contract.
 
     Raises DataContractError, naming the failed checks, for any file that
     doesn't fit: wrong types, unknown values, broken cross-column rules.
+    scoring=True uses the scoring contract (no base flavor required).
     """
     try:
         df = _read(body)
     except (ValueError, TypeError) as e:
         raise DataContractError(f"the file can't be read with the expected types: {e}", []) from e
     try:
-        validated: pd.DataFrame = schema.PURCHASES.validate(df, lazy=True)
+        contract = schema.SCORING if scoring else schema.PURCHASES
+        validated: pd.DataFrame = contract.validate(df, lazy=True)
     except pandera.errors.SchemaErrors as e:
         cases = e.failure_cases
         failures = sorted(
