@@ -173,7 +173,8 @@ def _cmd_train(cfg: config.Config, _: argparse.Namespace) -> int:
                 "A trip is a set of identical rows; different flavors bought together with one "
                 "coupon can fall on both sides of the split, which flatters the AUC.",
                 "Scoring treats all given purchases as history, more than the about 40% of "
-                "trips seen in validation, so served scores are more extreme than validated.",
+                "a household's purchases used as history in validation, so served scores are "
+                "more extreme than validated.",
                 "Ben & Jerry's buyers in one household panel only; associations, not effects "
                 "of sending a coupon.",
             ],
@@ -268,6 +269,36 @@ def _cmd_robust(cfg: config.Config, _: argparse.Namespace) -> int:
     return 0
 
 
+REPORT_STAGES = ("describe", "infer", "train", "within", "design", "robust")
+
+
+def _cmd_report(cfg: config.Config, _: argparse.Namespace) -> int:
+    from .report import figures, results
+
+    loaded = {stage: store.load(stage, cfg) for stage in REPORT_STAGES}
+    # Only the default settings write the committed report; others go next to their results.
+    committed = cfg.as_dict() == config.load().as_dict()
+    out = config.DOCS_DIR if committed else config.DATA_DIR / "report"
+    with tracking.track("report", cfg) as run:
+        paths = figures.draw_all(loaded, out / "figures", cfg.analysis.folds)
+        out.mkdir(parents=True, exist_ok=True)
+        results_file = out / "results.md"
+        df = _prepared(cfg, run)
+        results_file.write_text(results.results_markdown(loaded, cfg, df), encoding="utf-8")
+        card_file = out / "model_card.md"
+        card = registry.load_card()
+        if card["config"] != cfg.as_dict():
+            raise config.ConfigError(
+                "the saved model was trained with other settings: run `uv run icecream train` "
+                "again with these settings"
+            )
+        card_file.write_text(results.model_card(card, cfg), encoding="utf-8")
+        for path in [*paths, results_file, card_file]:
+            run.output(path)
+    print(f"{len(paths)} charts, results and model card written to {out}")
+    return 0
+
+
 STAGES = {
     "fetch": (_cmd_fetch, "download the data once and verify its checksum"),
     "validate": (_cmd_validate, "load the data and check it against the data contract"),
@@ -278,6 +309,7 @@ STAGES = {
     "within": (_cmd_within, "Q4: coupon vs non-coupon purchases within the same household"),
     "design": (_cmd_design, "Q5: sample sizes for a randomized coupon test, checked by simulation"),
     "robust": (_cmd_robust, "re-run the headline results under each robustness check"),
+    "report": (_cmd_report, "charts, docs/results.md and docs/model_card.md from saved results"),
 }
 
 
@@ -287,6 +319,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--config", type=Path, default=config.CONFIG_FILE, help="settings file (TOML)"
+    )
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=None,
+        help="cross-validation repeats, overriding the config (e.g. 2 for a quick run)",
     )
     sub = parser.add_subparsers(dest="stage", required=True)
     for name, (_, help_text) in STAGES.items():
@@ -302,6 +340,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     handler, _ = STAGES[args.stage]
     try:
         cfg = config.load(args.config)
+        if args.repeats is not None:
+            cfg = cfg.with_overrides(repeats=args.repeats)
         return handler(cfg, args)
     except (
         FileNotFoundError,

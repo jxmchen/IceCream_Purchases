@@ -30,10 +30,17 @@ class StaleResultsError(RuntimeError):
     """Saved results are missing or were made with other code, data or settings."""
 
 
+# Code that only presents saved results; changing it can't change them. (cli.py is
+# not here: its stage commands decide part of what each stage saves.)
+PRESENTATION_ONLY = {"report"}
+
+
 def fingerprint(cfg: config.Config) -> str:
     h = hashlib.sha256()
     h.update(json.dumps(cfg.as_dict(), sort_keys=True).encode())
     for path in sorted(SOURCE_DIR.rglob("*.py")):
+        if path.relative_to(SOURCE_DIR).parts[0] in PRESENTATION_ONLY:
+            continue
         h.update(path.relative_to(SOURCE_DIR).as_posix().encode())
         h.update(path.read_bytes())
     if LOCKFILE.exists():  # library versions can change results too

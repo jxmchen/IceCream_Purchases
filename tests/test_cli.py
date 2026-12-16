@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from icecream import cli, config, data
+from icecream import cli, config, data, registry, store
 
 
 def test_help_lists_stages(capsys: pytest.CaptureFixture[str]) -> None:
@@ -65,3 +66,27 @@ def test_within_design_robust(project: Path, capsys: pytest.CaptureFixture[str])
     out = capsys.readouterr().out
     assert "households per arm" in out
     assert "conclusions that change" in out
+    # the report: settings other than the defaults never overwrite the committed docs
+    docs_before = {p: p.stat().st_mtime for p in config.DOCS_DIR.rglob("*") if p.is_file()}
+    assert cli.main([*args, "report"]) == 0
+    report = config.DATA_DIR / "report"
+    assert len(list((report / "figures").glob("*.png"))) == 20
+    text = (report / "results.md").read_text()
+    for heading in ["## Data", "## Q1", "## Q2", "## Q3", "## Q4", "## Q5", "## Robustness"]:
+        assert heading in text
+    assert "# Model card" in (report / "model_card.md").read_text()
+    assert {p: p.stat().st_mtime for p in config.DOCS_DIR.rglob("*") if p.is_file()} == docs_before
+    # a model card from other settings is refused rather than paired with these results
+    card_path = registry.model_dir() / "card.json"
+    card = json.loads(card_path.read_text())
+    card["config"]["analysis"]["repeats"] = 99
+    card_path.write_text(json.dumps(card))
+    assert cli.main([*args, "report"]) == 1
+    assert "trained with other settings" in capsys.readouterr().err
+
+
+def test_repeats_flag_overrides_the_config(project: Path) -> None:
+    args = ["--config", str(project), "--repeats", "2"]
+    assert cli.main([*args, "describe"]) == 0
+    with pytest.raises(store.StaleResultsError):  # saved under a different config
+        store.load("describe", config.load(project))
