@@ -1,0 +1,45 @@
+# Every setting the analysis uses. The resolved config is saved with each run,
+# and CLI flags override these values; nothing is hard-coded in the code.
+# docs/analysis_plan.md explains each one.
+
+[data]
+url = "https://bcdanl.github.io/data/ben-and-jerry-cleaned.csv"
+file = "ben-and-jerry-cleaned.csv"
+sha256 = "b0b47a3f567417a5b7f0e68f1d3f26cb7a524e808e37610493c7f00e07f9463c"
+
+[analysis]
+seed = 2026
+# grouped cross-validation: households never appear in both training and test
+folds = 5
+repeats = 5
+# Benjamini-Hochberg false discovery rate, as in 2020
+fdr_q = 0.05
+# bootstrap resamples (of households) for descriptive intervals
+bootstrap = 2000
+# a coupon worth at least this share of the price counts as "near free"
+near_free_share = 0.95
+# runs of the price-coupon "arithmetic only" simulation
+mechanical_sims = 1000
+# an effect below this many cents per pint is "survives, but small"
+small_effect_cents = 5.0
+
+[targeting]
+# lift is reported at these shares of target rows, ranked by score
+lift_at = [0.1, 0.2]
+# shrinkage of the history coupon rate toward the prior: (k + a*p) / (n + a)
+history_prior = 2.0
+logistic_c = 1.0
+boosting_learning_rate = 0.05
+boosting_iterations = 300
+# a simpler model within this AUC of the best is preferred
+same_model_margin = 0.005
+# ship the preferred model only if the lower end of its AUC interval is above this
+ship_auc_floor = 0.5
+
+[experiment]
+# effects to detect: change in net revenue per household over the test window, dollars
+effects = [0.25, 0.50, 1.00]
+alpha = 0.05
+power = 0.8
+power_sims = 2000
+power_tolerance = 0.03
